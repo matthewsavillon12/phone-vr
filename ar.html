@@ -6,75 +6,280 @@
 <title>Phone AR</title>
 <style>
  html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font:16px -apple-system,sans-serif}
- #menu{padding:20px;display:grid;gap:12px;max-width:440px}
- input,button.go{font:inherit;padding:12px}
+ #menu{padding:12px 20px;display:grid;gap:8px;max-width:440px;height:100%;box-sizing:border-box;overflow:auto}
+ input,button{font:inherit;padding:10px}
  #view{position:fixed;inset:0;height:100dvh;display:none;touch-action:none;-webkit-user-select:none;user-select:none}
  .eye{position:absolute;top:0;bottom:0;width:calc(50% - 2px);overflow:hidden}
- .eye>video{width:100%;height:100%;object-fit:cover}
- .win{position:absolute;left:0;top:0;background:#15161ce6;border-radius:14px;overflow:hidden;pointer-events:none}
- .screen{width:100%;aspect-ratio:16/9}
- .screen iframe{width:100%;height:100%;border:0;pointer-events:none}
- .bar{display:flex;height:34px}
- .bar div{flex:1;display:grid;place-items:center;font-size:11px;border-left:1px solid #fff2}
- .clock{height:100%;display:grid;place-items:center;font-size:34px}
- .dot{position:absolute;width:14px;height:14px;margin:-7px;border:2px solid #fff;border-radius:50%;display:none}
- #note{position:fixed;left:0;right:0;bottom:8px;text-align:center;font-size:12px;text-shadow:0 0 4px #000;pointer-events:none}
+ .eye>video,.eye>canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+ .eye>canvas{z-index:3;pointer-events:none}
+ .win{position:absolute;left:0;top:0;background:#16171ee8;border-radius:14px;overflow:hidden;pointer-events:none}
+ .body{overflow:hidden}
+ .body iframe{width:100%;height:100%;border:0;pointer-events:none}
+ .bar,.row{display:flex;height:34px}
+ .bar div,.row div{flex:1;display:grid;place-items:center;font-size:12px;border:1px solid #fff2}
+ .row div{font-size:15px}
+ .center{height:100%;display:flex;flex-direction:column;justify-content:center;padding:0 12px;white-space:nowrap}
+ .big{font-size:30px}.small{font-size:12px;opacity:.8}
+ .help{padding:8px 12px;font-size:12px;line-height:1.7}
+ .line,.res{height:30px;line-height:30px;padding:0 10px;white-space:nowrap;overflow:hidden;font-size:13px}
+ .line{height:34px;line-height:34px;background:#fff2;font-size:15px}
+ .res{border-bottom:1px solid #fff2}
+ .orb{position:absolute;z-index:2;width:58px;height:58px;margin:-29px;border-radius:50%;display:grid;place-items:center;font-size:11px}
+ #note{position:fixed;left:0;right:0;bottom:6px;z-index:5;text-align:center;font-size:12px;text-shadow:0 0 4px #000;pointer-events:none}
 </style>
 <div id="menu">
  <b>Phone AR</b>
  <input id="link" placeholder="YouTube link (optional)">
- <button class="go" id="start">Start</button>
- <div id="msg">Hold the phone sideways. Pinch thumb and finger to press buttons or drag a window. Tap the screen for sound and to recenter.</div>
+ <input id="city" placeholder="City for weather and map" value="Chicago">
+ <input id="key" placeholder="YouTube API key (for search)" autocapitalize="off" autocorrect="off">
+ <button id="start">Start</button>
+ <div id="msg">Hold the phone sideways. Tap the screen for sound and to recenter.</div>
 </div>
 <div id="view"><div class="eye" style="left:0"></div><div class="eye" style="right:0"></div><div id="note"></div></div>
 <script>
 const $ = id => document.getElementById(id);
 const eyes = [...document.querySelectorAll('.eye')];
-const LABELS = ['-10s','Play','+10s','Sound','Bigger','Smaller'];
-// windows are placed by direction: yaw (left/right) and pitch (up/down), in radians
+const ROWS = [[...'1234567890'],[...'qwertyuiop'],[...'asdfghjkl'],[...'zxcvbnm','⌫'],['Space','Search','Close']];
+const STOCKS = ['NASDAQ:NVDA','NASDAQ:AAPL','NASDAQ:TSLA','BINANCE:BTCUSDT'];
+const SIZE = ['−','+','✕'];
+// each window sits in a direction (yaw, pitch in radians); ratio = body height / width
 const wins = [
-  {name:'video', yaw:0, pitch:0.08, size:0.8, buttons:true},
-  {name:'clock', yaw:-0.8, pitch:0, size:0.4}
+  {name:'video',  yaw:0,    pitch:0.08, size:0.75, ratio:9/16, bar:['-10s','Play','+10s','Sound','Keys',...SIZE]},
+  {name:'clock',  yaw:-0.8, pitch:0.1,  size:0.45, ratio:0.45, bar:SIZE},
+  {name:'weather',yaw:-0.8, pitch:-0.3, size:0.55, ratio:0.45, bar:SIZE},
+  {name:'help',   yaw:0.8,  pitch:0,    size:0.7,  ratio:0.55, bar:SIZE},
+  {name:'stocks', yaw:0.8,  pitch:0,    size:0.85, ratio:0.7,  bar:['Next',...SIZE], hidden:true},
+  {name:'map',    yaw:0,    pitch:0.4,  size:0.7,  ratio:0.7,  bar:SIZE, hidden:true},
+  {name:'keys',   yaw:0,    pitch:-0.3, size:0.95, hidden:true}
 ];
-let ori=null, yaw0=null, players=[], hands=null, cam, pinching=false, grab=null, lastHand=0;
+const ORBS = [['video','Video','#c33'],['clock','Clock','#36c'],['weather','Weather','#c82'],
+  ['stocks','Stocks','#283'],['map','Map','#277'],['help','Help','#84c'],['keys','Search','#b37'],['close','✕','#222']];
+const win = n => wins.find(w=>w.name===n);
+const body = (eye,n) => eye.wins[wins.indexOf(win(n))].querySelector('.body');
+
+let ori=null, yaw0=null, players=[], tracker=null, cam, lastHand=0;
+let pinchState=[false,false], grab=null, stretch=null, dwell=null, palm=null, ring=null;
+let typed='', results=[], status='', stock=0, place={lat:41.88, lon:-87.63, name:'Chicago'}, weather='Loading weather…';
 const note = t => $('note').textContent = t;
+const W = () => eyes[0].clientWidth, H = () => eyes[0].clientHeight;
 
 for(const eye of eyes){
   const v = document.createElement('video');
   v.muted = v.autoplay = v.playsInline = true; eye.append(v);
   eye.wins = wins.map(w => {
     const el = document.createElement('div'); el.className='win'; eye.append(el);
-    el.innerHTML = w.name==='video'
-      ? '<div class="screen"><div></div></div><div class="bar">'+LABELS.map(l=>'<div>'+l+'</div>').join('')+'</div>'
-      : '<div class="clock"></div>';
+    el.innerHTML = w.name==='keys'
+      ? '<div class="line"></div>' + '<div class="res"></div>'.repeat(4)
+        + ROWS.map(r=>'<div class="row">'+r.map(k=>'<div>'+k+'</div>').join('')+'</div>').join('')
+      : '<div class="body"></div><div class="bar">'+w.bar.map(l=>'<div>'+l+'</div>').join('')+'</div>';
     return el;
   });
-  eye.dot = document.createElement('div'); eye.dot.className='dot'; eye.append(eye.dot);
+  body(eye,'video').innerHTML = '<div></div>';
+  body(eye,'help').innerHTML = '<div class="help"><b>Hand controls</b><br>Pinch to click<br>Or point at a button and hold still<br>Pinch a window and move your hand to drag<br>Pinch with both hands to resize<br>Hold an open palm still for the menu</div>';
+  eye.orbs = ORBS.map(([,label,color]) => { const o=document.createElement('div'); o.className='orb';
+    o.textContent=label; o.style.background=color; o.style.display='none'; eye.append(o); return o; });
+  eye.canvas = document.createElement('canvas'); eye.append(eye.canvas);
 }
 
+/* ---------- window contents ---------- */
 function videoId(s){
   const m = s.match(/(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([\w-]{11})/);
   return m ? m[1] : 'aqz-KE-bpKQ';          // Big Buck Bunny
 }
 function loadYouTube(id){
   window.onYouTubeIframeAPIReady = () => eyes.forEach((eye,i) => {
-    players[i] = new YT.Player(eye.querySelector('.screen div'), {videoId:id,
+    players[i] = new YT.Player(body(eye,'video').firstChild, {videoId:id, width:'100%', height:'100%',
       playerVars:{playsinline:1, controls:0, rel:0},
       events:{onReady:e => { e.target.mute(); e.target.getIframe().style.pointerEvents='none'; }}});
   });
   const s = document.createElement('script'); s.src='https://www.youtube.com/iframe_api'; document.head.append(s);
 }
-const each = fn => players.forEach((p,i) => p && p.playVideo && fn(p,i));
+const each = fn => players.forEach(p => p && p.playVideo && fn(p));
 
-function press(i){
-  const w = wins[0];
-  if(i===0 || i===2) { const t = players[0]?.getCurrentTime?.() || 0; each(p=>p.seekTo(t+(i?10:-10),true)); }
-  if(i===1) { const on = players[0]?.getPlayerState?.()===1; each(p=> on ? p.pauseVideo() : p.playVideo()); }
-  if(i===3) { if(players[0]?.isMuted?.()) players[0].unMute(); else players[0]?.mute?.(); }
-  if(i===4) w.size = Math.min(1.4, w.size*1.15);
-  if(i===5) w.size = Math.max(0.4, w.size/1.15);
+function frame(n,src){ eyes.forEach(eye => { const f=document.createElement('iframe'); f.src=src; body(eye,n).replaceChildren(f); }); }
+const showStock = () => frame('stocks','https://s.tradingview.com/widgetembed/?interval=D&theme=dark&hidesidetoolbar=1&symbol='+encodeURIComponent(STOCKS[stock]));
+const showMap = () => { const {lat,lon}=place;
+  frame('map',`https://www.openstreetmap.org/export/embed.html?layer=mapnik&marker=${lat},${lon}&bbox=${lon-.1},${lat-.07},${lon+.1},${lat+.07}`); };
+
+async function loadWeather(city){
+  try{
+    const g = await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+encodeURIComponent(city))).json();
+    const c = g.results?.[0]; if(!c) throw new Error('City not found');
+    place = {lat:c.latitude, lon:c.longitude, name:c.name};
+    const d = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${c.latitude}&longitude=${c.longitude}&current=temperature_2m,weather_code,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph`)).json();
+    const k = d.current.weather_code;
+    const icon = k===0?'☀️':k<4?'⛅':k<50?'🌫️':k<70?'🌧️':k<80?'❄️':k<95?'🌦️':'⛈️';
+    weather = {top:`${icon} ${Math.round(d.current.temperature_2m)}°F`, bottom:`${place.name}, wind ${Math.round(d.current.wind_speed_10m)} mph`};
+  }catch(e){ weather = {top:'No weather', bottom:e.message}; }
 }
 
+function drawKeys(){
+  for(const eye of eyes){
+    const el=eye.wins[wins.indexOf(win('keys'))];
+    el.querySelector('.line').textContent = status || (typed ? typed+'|' : 'Type a YouTube search');
+    el.querySelectorAll('.res').forEach((r,i)=> r.textContent = results[i]?.title || '');
+  }
+}
+async function search(){
+  const key=$('key').value.trim();
+  if(!key){ status='Search needs an API key (reload to add it)'; return drawKeys(); }
+  if(!typed.trim()) return;
+  status='Searching…'; drawKeys();
+  try{
+    const data = await (await fetch('https://www.googleapis.com/youtube/v3/search?'+new URLSearchParams(
+      {part:'snippet', type:'video', videoEmbeddable:'true', maxResults:4, q:typed, key}))).json();
+    if(data.error) throw new Error(data.error.message);
+    results = data.items.map(v => ({id:v.id.videoId,
+      title:new DOMParser().parseFromString(v.snippet.title,'text/html').body.textContent}));
+    status = results.length ? '' : 'No results';
+  }catch(e){ status='Search failed: '+e.message; }
+  drawKeys();
+}
+
+/* ---------- opening, closing, pressing ---------- */
+function open(n){                    // show a window where you are looking
+  const w=win(n); w.hidden=false;
+  Object.assign(w, unproject(W()/2, H()/2));
+  wins.top = w;
+  if(n==='stocks') showStock();
+  if(n==='map') showMap();
+  if(n==='keys') drawKeys();
+}
+function close(w){ w.hidden=true; if(w.name==='video') each(p=>p.pauseVideo()); }
+function act(w,label){
+  if(label==='✕') close(w);
+  else if(label==='+') w.size=Math.min(1.4,w.size*1.15);
+  else if(label==='−') w.size=Math.max(0.3,w.size/1.15);
+  else if(label==='Next'){ stock=(stock+1)%STOCKS.length; showStock(); }
+  else if(label==='Keys') win('keys').hidden ? open('keys') : close(win('keys'));
+  else if(label==='-10s' || label==='+10s'){ const t=players[0]?.getCurrentTime?.()||0; each(p=>p.seekTo(t+parseInt(label),true)); }
+  else if(label==='Play'){ const on=players[0]?.getPlayerState?.()===1; each(p=>on?p.pauseVideo():p.playVideo()); }
+  else if(label==='Sound'){ players[0]?.isMuted?.() ? players[0].unMute() : players[0]?.mute?.(); }
+}
+function key(k){
+  status='';
+  if(k==='⌫') typed=typed.slice(0,-1);
+  else if(k==='Space') typed+=' ';
+  else if(k==='Close') close(win('keys'));
+  else if(k==='Search') return search();
+  else if(typed.length<60) typed+=k;
+  drawKeys();
+}
+
+/* ---------- what is under a point? ---------- */
+function hit(x,y){
+  if(ring){
+    for(let i=0;i<ORBS.length;i++){ const p=ring[i];
+      if(Math.hypot(x-p.x,y-p.y)<32) return {id:'orb'+i, run:()=>{ ring=null; const n=ORBS[i][0]; if(n!=='close') open(n); }}; }
+    return null;
+  }
+  const order = [...wins].sort((a,b)=>(a===wins.top)-(b===wins.top)).reverse();
+  for(const w of order){
+    if(!w.pos) continue;
+    const dx=x-w.pos.x, dy=y-w.pos.y, c=Math.cos(w.roll), n=Math.sin(w.roll);
+    const lx=c*dx+n*dy+w.w/2, ly=-n*dx+c*dy+w.h/2;
+    if(lx<0||ly<0||lx>w.w||ly>w.h) continue;
+    if(w.name==='keys'){
+      if(ly<34) return {w};
+      if(ly<154){ const i=Math.floor((ly-34)/30), v=results[i];
+        return {w, id:v&&'res'+i, run:v&&(()=>{ open('video'); each(p=>p.loadVideoById(v.id)); close(w); })}; }
+      const r=Math.min(4,Math.floor((ly-154)/34)), i=Math.floor(lx/w.w*ROWS[r].length), k=ROWS[r][i];
+      return {w, id:k&&'key'+r+'_'+i, run:k&&(()=>key(k))};
+    }
+    if(ly>w.h-34){ const label=w.bar[Math.floor(lx/w.w*w.bar.length)];
+      return {w, id:w.name+label, run:()=>act(w,label)}; }
+    return {w};
+  }
+  return null;
+}
+
+/* ---------- gestures: list = [{x, y, pinch, open}] in eye pixels ---------- */
+function handle(list, time){
+  const h=list[0];
+  if(!h){ pinchState=[false,false]; grab=stretch=dwell=palm=null; return 0; }
+  const pinched=list.filter(a=>a.pinch);
+
+  if(pinched.length===2){                       // two hands: resize
+    const d=Math.hypot(pinched[0].x-pinched[1].x, pinched[0].y-pinched[1].y);
+    if(!stretch){ const w=grab?.w || hit(pinched[0].x,pinched[0].y)?.w || hit(pinched[1].x,pinched[1].y)?.w;
+      if(w) stretch={w, d, size:w.size}; }
+    else stretch.w.size=Math.max(0.3, Math.min(1.4, stretch.size*d/stretch.d));
+    grab=dwell=palm=null; pinchState=[true,true]; return 0;
+  }
+  stretch=null;
+
+  const target=hit(h.x,h.y);
+  if(h.pinch && !pinchState[0]){                // pinch just started
+    if(target?.w) wins.top=target.w;
+    if(target?.run) target.run();
+    else if(target?.w) grab={w:target.w, ox:target.w.pos.x-h.x, oy:target.w.pos.y-h.y};
+    dwell={id:target?.id, done:true};
+  }
+  if(h.pinch && grab) Object.assign(grab.w, unproject(h.x+grab.ox, h.y+grab.oy));
+  if(!h.pinch) grab=null;
+  pinchState=[h.pinch,false];
+
+  let progress=0;                               // hold still on a button to click it
+  if(!h.pinch && !h.open && target?.id){
+    if(dwell?.id!==target.id) dwell={id:target.id, since:time};
+    else if(!dwell.done){ progress=(time-dwell.since)/1200; if(progress>=1){ dwell.done=true; target.run(); } }
+  } else if(!h.pinch) dwell=null;
+
+  if(h.open && !h.pinch && !ring){              // open palm held still: menu
+    if(!palm || Math.hypot(h.x-palm.x,h.y-palm.y)>35) palm={x:h.x,y:h.y,since:time};
+    else if(time-palm.since>1000){ showRing(); palm=null; }
+  } else palm=null;
+  return progress;
+}
+function showRing(){
+  const r=Math.min(W(),H())*0.34;
+  ring=ORBS.map((o,i)=>({x:W()/2+r*Math.cos(i/ORBS.length*2*Math.PI-Math.PI/2),
+                         y:H()/2+r*Math.sin(i/ORBS.length*2*Math.PI-Math.PI/2)}));
+}
+
+/* ---------- hand tracking ---------- */
+async function loadHands(){
+  note('Loading hand tracking…');
+  try{
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const v = await import(base+'/vision_bundle.mjs');
+    tracker = await v.HandLandmarker.createFromOptions(await v.FilesetResolver.forVisionTasks(base+'/wasm'), {
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
+      runningMode:'VIDEO', numHands:2});
+    note('Hand tracking ready'); setTimeout(()=>note(''),4000);
+  }catch(e){ note('Hand tracking failed to load: '+e.message); }
+}
+const BONES=[[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[0,17]];
+function track(time){
+  const v = eyes[0].querySelector('video');
+  if(!tracker || time-lastHand<66 || v.readyState<2) return;
+  lastHand=time;
+  const s=Math.max(W()/v.videoWidth, H()/v.videoHeight);
+  const skeletons = tracker.detectForVideo(v,time).landmarks.map(p => p.map(q => ({
+    x:q.x*v.videoWidth*s+(W()-v.videoWidth*s)/2, y:q.y*v.videoHeight*s+(H()-v.videoHeight*s)/2})));
+  const list = skeletons.map((p,i) => {
+    const d=(a,b)=>Math.hypot(p[a].x-p[b].x, p[a].y-p[b].y);
+    const pinch = d(4,8)/d(0,9) < (pinchState[i] ? 0.5 : 0.3);
+    const open = [8,12,16,20].every(t=>d(0,t)>d(0,t-2)*1.2) && d(4,5)/d(0,9)>0.5;
+    return {x:p[8].x, y:p[8].y, pinch, open};      // index fingertip is the pointer
+  });
+  paint(skeletons, list, handle(list,time));
+}
+function paint(skeletons,list,progress){
+  for(const eye of eyes){
+    const c=eye.canvas; c.width=W(); c.height=H();
+    const g=c.getContext('2d'); g.strokeStyle='#fffc'; g.fillStyle='#fff'; g.lineWidth=1.5;
+    for(const p of skeletons){
+      for(const chain of BONES){ g.beginPath(); chain.forEach(i=>g.lineTo(p[i].x,p[i].y)); g.stroke(); }
+      for(const q of p){ g.beginPath(); g.arc(q.x,q.y,2.5,0,7); g.fill(); }
+    }
+    const h=list[0]; if(!h) continue;
+    g.strokeStyle='#4cf'; g.lineWidth=3; g.beginPath(); g.arc(h.x,h.y,h.pinch?5:9,0,7); g.stroke();
+    if(progress>0){ g.lineWidth=5; g.beginPath(); g.arc(h.x,h.y,16,-1.57,-1.57+progress*6.28); g.stroke(); }
+  }
+}
+
+/* ---------- head tracking and drawing ---------- */
 function rotation(){       // device axes in world space (Z up)
   if(!ori) return [1,0,0, 0,0,1, 0,-1,0];
   const r=Math.PI/180, a=ori.alpha*r, b=ori.beta*r, g=ori.gamma*r;
@@ -83,97 +288,63 @@ function rotation(){       // device axes in world space (Z up)
           ca*sg+sa*sb*cg, sa*sg-ca*sb*cg, cb*cg];
 }
 const screenAngle = () => (window.orientation ?? screen.orientation.angle)*Math.PI/180;
-const focal = () => eyes[0].clientWidth*0.9;
-
+const focal = () => W()*0.9;
 function project(yaw,pitch){        // direction -> pixel position inside one eye
   const m=rotation(), t=screenAngle(), y=yaw+(yaw0||0);
-  const w=[Math.sin(y)*Math.cos(pitch), Math.cos(y)*Math.cos(pitch), Math.sin(pitch)];
-  const dot=i=>m[i]*w[0]+m[i+1]*w[1]+m[i+2]*w[2];
+  const v=[Math.sin(y)*Math.cos(pitch), Math.cos(y)*Math.cos(pitch), Math.sin(pitch)];
+  const dot=i=>m[i]*v[0]+m[i+1]*v[1]+m[i+2]*v[2];
   const dx=dot(0), dy=dot(3), depth=-dot(6), c=Math.cos(t), n=Math.sin(t);
   if(depth<0.2) return null;
-  return {x:eyes[0].clientWidth/2 + focal()*(c*dx-n*dy)/depth,
-          y:eyes[0].clientHeight/2 - focal()*(n*dx+c*dy)/depth};
+  return {x:W()/2+focal()*(c*dx-n*dy)/depth, y:H()/2-focal()*(n*dx+c*dy)/depth};
 }
 function unproject(px,py){          // pixel position -> direction
   const m=rotation(), t=screenAngle(), c=Math.cos(t), n=Math.sin(t);
-  const sx=(px-eyes[0].clientWidth/2)/focal(), sy=-(py-eyes[0].clientHeight/2)/focal();
+  const sx=(px-W()/2)/focal(), sy=-(py-H()/2)/focal();
   const d=[c*sx+n*sy, -n*sx+c*sy, -1];
-  const w=[0,1,2].map(i=>m[i]*d[0]+m[3+i]*d[1]+m[6+i]*d[2]);
-  return {yaw:Math.atan2(w[0],w[1])-(yaw0||0), pitch:Math.atan2(w[2],Math.hypot(w[0],w[1]))};
+  const v=[0,1,2].map(i=>m[i]*d[0]+m[3+i]*d[1]+m[6+i]*d[2]);
+  return {yaw:Math.atan2(v[0],v[1])-(yaw0||0), pitch:Math.atan2(v[2],Math.hypot(v[0],v[1]))};
 }
-
 function layout(){
-  const now = new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+  const now=new Date();
   wins.forEach((w,i) => {
-    w.pos = project(w.yaw,w.pitch);
+    w.pos = w.hidden ? null : project(w.yaw,w.pitch);
     const side = project(w.yaw+0.05,w.pitch);
     w.roll = w.pos && side ? Math.atan2(side.y-w.pos.y, side.x-w.pos.x) : 0;
-    w.w = eyes[0].clientWidth*w.size;
-    w.h = w.buttons ? w.w*9/16+34 : w.w*0.5;
+    w.w = W()*w.size;
+    w.h = w.name==='keys' ? 324 : w.w*w.ratio+34;
     for(const eye of eyes){
-      const el = eye.wins[i];
+      const el=eye.wins[i];
       el.style.visibility = w.pos ? 'visible' : 'hidden';
+      el.style.zIndex = w===wins.top ? 1 : 0;
       if(!w.pos) continue;
       el.style.width=w.w+'px'; el.style.height=w.h+'px';
       el.style.transform=`translate(${w.pos.x-w.w/2}px,${w.pos.y-w.h/2}px) rotate(${w.roll}rad)`;
-      if(w.name==='clock') el.firstChild.textContent=now;
+      if(w.name!=='keys') el.firstChild.style.height=w.w*w.ratio+'px';
     }
   });
-}
-
-function pointer(x,y,pinch){        // x,y are pixels inside one eye
   for(const eye of eyes){
-    eye.dot.style.display='block'; eye.dot.style.left=x+'px'; eye.dot.style.top=y+'px';
-    eye.dot.style.background = pinch ? '#4cf' : 'transparent';
+    info(eye,'clock', now.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}),
+                      now.toLocaleDateString([],{weekday:'long',month:'short',day:'numeric'}));
+    info(eye,'weather', weather.top || weather, weather.bottom || '');
+    eye.orbs.forEach((o,i)=>{ o.style.display = ring ? 'grid' : 'none';
+      if(ring){ o.style.left=ring[i].x+'px'; o.style.top=ring[i].y+'px'; } });
   }
-  if(pinch && !pinching){
-    for(const w of wins){
-      if(!w.pos) continue;
-      const dx=x-w.pos.x, dy=y-w.pos.y, c=Math.cos(w.roll), n=Math.sin(w.roll);
-      const lx=c*dx+n*dy+w.w/2, ly=-n*dx+c*dy+w.h/2;
-      if(lx<0||ly<0||lx>w.w||ly>w.h) continue;
-      if(w.buttons && ly>w.h-34) press(Math.floor(lx/w.w*LABELS.length));
-      else grab={w, ox:w.pos.x-x, oy:w.pos.y-y};
-      break;
-    }
-  }
-  if(pinch && grab) Object.assign(grab.w, unproject(x+grab.ox, y+grab.oy));
-  if(!pinch) grab=null;
-  pinching=pinch;
 }
-
-async function loadHands(){
-  note('Loading hand tracking…');
-  try{
-    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-    const v = await import(base+'/vision_bundle.mjs');
-    hands = await v.HandLandmarker.createFromOptions(await v.FilesetResolver.forVisionTasks(base+'/wasm'), {
-      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
-      runningMode:'VIDEO', numHands:1});
-    note('Hand tracking ready. Pinch to select.');
-    setTimeout(()=>note(''),4000);
-  }catch(e){ note('Hand tracking failed to load: '+e.message); }
+function info(eye,n,top,bottom){
+  const b=body(eye,n), html=b.firstChild || b.appendChild(document.createElement('div'));
+  if(!html.firstChild){ html.className='center'; html.innerHTML='<div class="big"></div><div class="small"></div>'; }
+  if(html.children[0].textContent!==top) html.children[0].textContent=top;
+  if(html.children[1].textContent!==bottom) html.children[1].textContent=bottom;
 }
-
-function track(time){
-  const v = eyes[0].querySelector('video');
-  if(!hands || time-lastHand<66 || v.readyState<2) return;
-  lastHand=time;
-  const p = hands.detectForVideo(v,time).landmarks[0];
-  if(!p){ pointer(-99,-99,false); return; }
-  const W=eyes[0].clientWidth, H=eyes[0].clientHeight, s=Math.max(W/v.videoWidth, H/v.videoHeight);
-  const px=i=>({x:p[i].x*v.videoWidth*s+(W-v.videoWidth*s)/2, y:p[i].y*v.videoHeight*s+(H-v.videoHeight*s)/2});
-  const dist=(a,b)=>Math.hypot(px(a).x-px(b).x, px(a).y-px(b).y);
-  const ratio = dist(4,8)/dist(0,9);   // thumb-to-index gap compared with palm size
-  pointer((px(4).x+px(8).x)/2, (px(4).y+px(8).y)/2, pinching ? ratio<0.5 : ratio<0.3);
-}
-
 function loop(time){
   if(yaw0===null && ori){ const m=rotation(); yaw0=Math.atan2(-m[6],-m[7]); }
   layout(); track(time); requestAnimationFrame(loop);
 }
 
+/* ---------- start ---------- */
+try{ $('key').value=localStorage.getItem('ytkey')||''; $('city').value=localStorage.getItem('city')||'Chicago'; }catch(e){}
 $('start').onclick = async () => {
+  try{ localStorage.setItem('ytkey',$('key').value.trim()); localStorage.setItem('city',$('city').value.trim()); }catch(e){}
   const D = window.DeviceOrientationEvent;
   const permission = D?.requestPermission ? D.requestPermission().catch(()=>'denied') : Promise.resolve('granted');
   if(await permission==='granted') addEventListener('deviceorientation', e => { if(e.alpha!==null) ori=e; });
@@ -185,8 +356,9 @@ $('start').onclick = async () => {
   eyes.forEach(eye => { const v=eye.querySelector('video'); v.srcObject=cam; v.play().catch(()=>{}); });
   navigator.wakeLock?.request('screen').catch(()=>{});
   loadYouTube(videoId($('link').value));
+  loadWeather($('city').value.trim()||'Chicago');
   loadHands();
   requestAnimationFrame(loop);
 };
-$('view').onclick = () => { yaw0=null; players[0]?.unMute?.(); players[0]?.playVideo?.(); players[1]?.playVideo?.(); };
+$('view').onclick = () => { yaw0=null; each(p=>p.playVideo()); players[0]?.unMute?.(); };
 </script>
