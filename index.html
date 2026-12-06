@@ -1,0 +1,143 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Phone VR</title>
+<style>
+ body{margin:0;background:#000;color:#fff;font:18px -apple-system,sans-serif}
+ #menu{padding:24px;display:grid;gap:16px;max-width:420px}
+ button,input,select{font:inherit;padding:10px}
+ canvas{position:fixed;inset:0;width:100vw;height:100dvh;display:none;touch-action:none}
+</style>
+<div id="menu">
+ <b>Phone VR</b>
+ <select id="mode">
+  <option value="demo">Demo grid (test head tracking)</option>
+  <option value="video">360 video from this phone</option>
+  <option value="cinema">Big screen (video from this phone)</option>
+ </select>
+ <label>Video file: <input id="file" type="file" accept="video/*"></label>
+ <button id="start">Start</button>
+ <div id="msg">Turn rotation lock off and hold the phone sideways. Tap the view to recenter.</div>
+</div>
+<canvas id="c"></canvas>
+<video id="v" playsinline loop hidden></video>
+<script>
+const $ = id => document.getElementById(id);
+const canvas = $('c'), video = $('v'), gl = canvas.getContext('webgl');
+let mode = 'demo', ori = null, yaw0 = null, aspect = 16/9;
+
+const VS = `attribute vec2 p; varying vec2 q;
+void main(){ q=p; gl_Position=vec4(p,0.,1.); }`;
+const FS = `precision highp float;
+varying vec2 q;
+uniform sampler2D tex; uniform mat3 rot;
+uniform float eyeAspect, angle, yaw0, flatMode, imgAspect;
+const float PI=3.14159265;
+void main(){
+  vec2 s = q * vec2(eyeAspect,1.) * 0.9;          // 0.9 controls field of view
+  float c=cos(angle), n=sin(angle);
+  vec3 d = normalize(vec3(c*s.x+n*s.y, -n*s.x+c*s.y, -1.));
+  vec3 w = rot*d;                                  // world space, Z is up
+  float lon = atan(w.x,w.y) - yaw0;
+  float lat = asin(clamp(w.z,-1.,1.));
+  vec2 uv;
+  if(flatMode>0.5){                                // floating screen ahead of you
+    vec3 r = vec3(cos(lat)*sin(lon), cos(lat)*cos(lon), sin(lat));
+    vec2 half_ = vec2(0.9, 0.9/imgAspect);
+    uv = vec2(r.x/r.y, -r.z/r.y) / (2.*half_) + 0.5;
+    if(r.y<=0. || uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.){
+      gl_FragColor=vec4(.03,.04,.07,1.); return; }
+  } else {
+    uv = vec2(fract(lon/(2.*PI)+0.5), 0.5-lat/PI);
+  }
+  gl_FragColor = texture2D(tex,uv);
+}`;
+
+function shader(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s,src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) alert(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER,VS));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER,FS));
+gl.linkProgram(prog); gl.useProgram(prog);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
+const p = gl.getAttribLocation(prog,'p');
+gl.enableVertexAttribArray(p); gl.vertexAttribPointer(p,2,gl.FLOAT,false,0,0);
+const U = n => gl.getUniformLocation(prog,n);
+gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+for(const [k,v] of [[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],
+                    [gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]])
+  gl.texParameteri(gl.TEXTURE_2D,k,v);
+
+function upload(img){
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,img);
+}
+
+function demoGrid(){
+  const g = document.createElement('canvas'); g.width=2048; g.height=1024;
+  const x = g.getContext('2d');
+  x.fillStyle='#124'; x.fillRect(0,0,2048,512);
+  x.fillStyle='#231'; x.fillRect(0,512,2048,512);
+  x.strokeStyle='#8cf'; x.lineWidth=3;
+  for(let i=0;i<=2048;i+=128){x.beginPath();x.moveTo(i,0);x.lineTo(i,1024);x.stroke();}
+  for(let j=0;j<=1024;j+=128){x.beginPath();x.moveTo(0,j);x.lineTo(2048,j);x.stroke();}
+  x.fillStyle='#fff'; x.font='60px sans-serif'; x.textAlign='center';
+  [['BACK',60],['LEFT',512],['FRONT',1024],['RIGHT',1536]].forEach(([t,i])=>x.fillText(t,i+(i<100?60:0),490));
+  return g;
+}
+
+function matrix(a,b,g){   // Rz(alpha)*Rx(beta)*Ry(gamma), column-major
+  const r = Math.PI/180; a*=r; b*=r; g*=r;
+  const ca=Math.cos(a), sa=Math.sin(a), cb=Math.cos(b), sb=Math.sin(b),
+        cg=Math.cos(g), sg=Math.sin(g);
+  return [ca*cg-sa*sb*sg, sa*cg+ca*sb*sg, -cb*sg,
+          -sa*cb,         ca*cb,           sb,
+          ca*sg+sa*sb*cg, sa*sg-ca*sb*cg,  cb*cg];
+}
+
+function draw(){
+  const dpr = Math.min(devicePixelRatio,2);
+  const W = Math.round(canvas.clientWidth*dpr), H = Math.round(canvas.clientHeight*dpr);
+  if(canvas.width!==W || canvas.height!==H){ canvas.width=W; canvas.height=H; }
+  const m = ori ? matrix(ori.alpha,ori.beta,ori.gamma) : [1,0,0, 0,0,1, 0,-1,0];
+  // forward direction is minus the third column
+  if(yaw0===null && ori) yaw0 = Math.atan2(-m[6],-m[7]);
+  if(mode!=='demo' && video.readyState>=2){ upload(video); aspect = video.videoWidth/video.videoHeight; }
+  const angle = (window.orientation ?? screen.orientation.angle) * Math.PI/180;
+  gl.uniformMatrix3fv(U('rot'), false, new Float32Array(m));
+  gl.uniform1f(U('angle'), angle);
+  gl.uniform1f(U('yaw0'), yaw0 || 0);
+  gl.uniform1f(U('flatMode'), mode==='cinema' ? 1 : 0);
+  gl.uniform1f(U('imgAspect'), aspect);
+  const half = Math.floor(W/2);
+  gl.uniform1f(U('eyeAspect'), half/H);
+  for(const x of [0,half]){                // left eye, right eye
+    gl.viewport(x+2,0,half-4,H);
+    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  }
+  requestAnimationFrame(draw);
+}
+
+$('start').onclick = async () => {
+  mode = $('mode').value;
+  // Both calls below must happen directly inside the tap (iOS rule)
+  const D = window.DeviceOrientationEvent;
+  const permission = D && D.requestPermission ? D.requestPermission() : Promise.resolve('granted');
+  if(mode!=='demo'){
+    const f = $('file').files[0];
+    if(!f){ $('msg').textContent='Choose a video file first.'; return; }
+    video.src = URL.createObjectURL(f);
+    video.play().catch(e => alert('Video error: '+e.message));
+  }
+  if(await permission !== 'granted'){ $('msg').textContent='Motion access was denied.'; return; }
+  addEventListener('deviceorientation', e => { if(e.alpha!==null) ori=e; });
+  if(mode==='demo') upload(demoGrid());
+  $('menu').style.display='none'; canvas.style.display='block';
+  if(navigator.wakeLock) navigator.wakeLock.request('screen').catch(()=>{});
+  draw();
+};
+canvas.onclick = () => { yaw0 = null; if(mode!=='demo') video.play(); };
+</script>
