@@ -1,0 +1,192 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Phone AR</title>
+<style>
+ html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font:16px -apple-system,sans-serif}
+ #menu{padding:20px;display:grid;gap:12px;max-width:440px}
+ input,button.go{font:inherit;padding:12px}
+ #view{position:fixed;inset:0;height:100dvh;display:none;touch-action:none;-webkit-user-select:none;user-select:none}
+ .eye{position:absolute;top:0;bottom:0;width:calc(50% - 2px);overflow:hidden}
+ .eye>video{width:100%;height:100%;object-fit:cover}
+ .win{position:absolute;left:0;top:0;background:#15161ce6;border-radius:14px;overflow:hidden;pointer-events:none}
+ .screen{width:100%;aspect-ratio:16/9}
+ .screen iframe{width:100%;height:100%;border:0;pointer-events:none}
+ .bar{display:flex;height:34px}
+ .bar div{flex:1;display:grid;place-items:center;font-size:11px;border-left:1px solid #fff2}
+ .clock{height:100%;display:grid;place-items:center;font-size:34px}
+ .dot{position:absolute;width:14px;height:14px;margin:-7px;border:2px solid #fff;border-radius:50%;display:none}
+ #note{position:fixed;left:0;right:0;bottom:8px;text-align:center;font-size:12px;text-shadow:0 0 4px #000;pointer-events:none}
+</style>
+<div id="menu">
+ <b>Phone AR</b>
+ <input id="link" placeholder="YouTube link (optional)">
+ <button class="go" id="start">Start</button>
+ <div id="msg">Hold the phone sideways. Pinch thumb and finger to press buttons or drag a window. Tap the screen for sound and to recenter.</div>
+</div>
+<div id="view"><div class="eye" style="left:0"></div><div class="eye" style="right:0"></div><div id="note"></div></div>
+<script>
+const $ = id => document.getElementById(id);
+const eyes = [...document.querySelectorAll('.eye')];
+const LABELS = ['-10s','Play','+10s','Sound','Bigger','Smaller'];
+// windows are placed by direction: yaw (left/right) and pitch (up/down), in radians
+const wins = [
+  {name:'video', yaw:0, pitch:0.08, size:0.8, buttons:true},
+  {name:'clock', yaw:-0.8, pitch:0, size:0.4}
+];
+let ori=null, yaw0=null, players=[], hands=null, cam, pinching=false, grab=null, lastHand=0;
+const note = t => $('note').textContent = t;
+
+for(const eye of eyes){
+  const v = document.createElement('video');
+  v.muted = v.autoplay = v.playsInline = true; eye.append(v);
+  eye.wins = wins.map(w => {
+    const el = document.createElement('div'); el.className='win'; eye.append(el);
+    el.innerHTML = w.name==='video'
+      ? '<div class="screen"><div></div></div><div class="bar">'+LABELS.map(l=>'<div>'+l+'</div>').join('')+'</div>'
+      : '<div class="clock"></div>';
+    return el;
+  });
+  eye.dot = document.createElement('div'); eye.dot.className='dot'; eye.append(eye.dot);
+}
+
+function videoId(s){
+  const m = s.match(/(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([\w-]{11})/);
+  return m ? m[1] : 'aqz-KE-bpKQ';          // Big Buck Bunny
+}
+function loadYouTube(id){
+  window.onYouTubeIframeAPIReady = () => eyes.forEach((eye,i) => {
+    players[i] = new YT.Player(eye.querySelector('.screen div'), {videoId:id,
+      playerVars:{playsinline:1, controls:0, rel:0},
+      events:{onReady:e => { e.target.mute(); e.target.getIframe().style.pointerEvents='none'; }}});
+  });
+  const s = document.createElement('script'); s.src='https://www.youtube.com/iframe_api'; document.head.append(s);
+}
+const each = fn => players.forEach((p,i) => p && p.playVideo && fn(p,i));
+
+function press(i){
+  const w = wins[0];
+  if(i===0 || i===2) { const t = players[0]?.getCurrentTime?.() || 0; each(p=>p.seekTo(t+(i?10:-10),true)); }
+  if(i===1) { const on = players[0]?.getPlayerState?.()===1; each(p=> on ? p.pauseVideo() : p.playVideo()); }
+  if(i===3) { if(players[0]?.isMuted?.()) players[0].unMute(); else players[0]?.mute?.(); }
+  if(i===4) w.size = Math.min(1.4, w.size*1.15);
+  if(i===5) w.size = Math.max(0.4, w.size/1.15);
+}
+
+function rotation(){       // device axes in world space (Z up)
+  if(!ori) return [1,0,0, 0,0,1, 0,-1,0];
+  const r=Math.PI/180, a=ori.alpha*r, b=ori.beta*r, g=ori.gamma*r;
+  const ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b),cg=Math.cos(g),sg=Math.sin(g);
+  return [ca*cg-sa*sb*sg, sa*cg+ca*sb*sg, -cb*sg,  -sa*cb, ca*cb, sb,
+          ca*sg+sa*sb*cg, sa*sg-ca*sb*cg, cb*cg];
+}
+const screenAngle = () => (window.orientation ?? screen.orientation.angle)*Math.PI/180;
+const focal = () => eyes[0].clientWidth*0.9;
+
+function project(yaw,pitch){        // direction -> pixel position inside one eye
+  const m=rotation(), t=screenAngle(), y=yaw+(yaw0||0);
+  const w=[Math.sin(y)*Math.cos(pitch), Math.cos(y)*Math.cos(pitch), Math.sin(pitch)];
+  const dot=i=>m[i]*w[0]+m[i+1]*w[1]+m[i+2]*w[2];
+  const dx=dot(0), dy=dot(3), depth=-dot(6), c=Math.cos(t), n=Math.sin(t);
+  if(depth<0.2) return null;
+  return {x:eyes[0].clientWidth/2 + focal()*(c*dx-n*dy)/depth,
+          y:eyes[0].clientHeight/2 - focal()*(n*dx+c*dy)/depth};
+}
+function unproject(px,py){          // pixel position -> direction
+  const m=rotation(), t=screenAngle(), c=Math.cos(t), n=Math.sin(t);
+  const sx=(px-eyes[0].clientWidth/2)/focal(), sy=-(py-eyes[0].clientHeight/2)/focal();
+  const d=[c*sx+n*sy, -n*sx+c*sy, -1];
+  const w=[0,1,2].map(i=>m[i]*d[0]+m[3+i]*d[1]+m[6+i]*d[2]);
+  return {yaw:Math.atan2(w[0],w[1])-(yaw0||0), pitch:Math.atan2(w[2],Math.hypot(w[0],w[1]))};
+}
+
+function layout(){
+  const now = new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+  wins.forEach((w,i) => {
+    w.pos = project(w.yaw,w.pitch);
+    const side = project(w.yaw+0.05,w.pitch);
+    w.roll = w.pos && side ? Math.atan2(side.y-w.pos.y, side.x-w.pos.x) : 0;
+    w.w = eyes[0].clientWidth*w.size;
+    w.h = w.buttons ? w.w*9/16+34 : w.w*0.5;
+    for(const eye of eyes){
+      const el = eye.wins[i];
+      el.style.visibility = w.pos ? 'visible' : 'hidden';
+      if(!w.pos) continue;
+      el.style.width=w.w+'px'; el.style.height=w.h+'px';
+      el.style.transform=`translate(${w.pos.x-w.w/2}px,${w.pos.y-w.h/2}px) rotate(${w.roll}rad)`;
+      if(w.name==='clock') el.firstChild.textContent=now;
+    }
+  });
+}
+
+function pointer(x,y,pinch){        // x,y are pixels inside one eye
+  for(const eye of eyes){
+    eye.dot.style.display='block'; eye.dot.style.left=x+'px'; eye.dot.style.top=y+'px';
+    eye.dot.style.background = pinch ? '#4cf' : 'transparent';
+  }
+  if(pinch && !pinching){
+    for(const w of wins){
+      if(!w.pos) continue;
+      const dx=x-w.pos.x, dy=y-w.pos.y, c=Math.cos(w.roll), n=Math.sin(w.roll);
+      const lx=c*dx+n*dy+w.w/2, ly=-n*dx+c*dy+w.h/2;
+      if(lx<0||ly<0||lx>w.w||ly>w.h) continue;
+      if(w.buttons && ly>w.h-34) press(Math.floor(lx/w.w*LABELS.length));
+      else grab={w, ox:w.pos.x-x, oy:w.pos.y-y};
+      break;
+    }
+  }
+  if(pinch && grab) Object.assign(grab.w, unproject(x+grab.ox, y+grab.oy));
+  if(!pinch) grab=null;
+  pinching=pinch;
+}
+
+async function loadHands(){
+  note('Loading hand tracking…');
+  try{
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const v = await import(base+'/vision_bundle.mjs');
+    hands = await v.HandLandmarker.createFromOptions(await v.FilesetResolver.forVisionTasks(base+'/wasm'), {
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
+      runningMode:'VIDEO', numHands:1});
+    note('Hand tracking ready. Pinch to select.');
+    setTimeout(()=>note(''),4000);
+  }catch(e){ note('Hand tracking failed to load: '+e.message); }
+}
+
+function track(time){
+  const v = eyes[0].querySelector('video');
+  if(!hands || time-lastHand<66 || v.readyState<2) return;
+  lastHand=time;
+  const p = hands.detectForVideo(v,time).landmarks[0];
+  if(!p){ pointer(-99,-99,false); return; }
+  const W=eyes[0].clientWidth, H=eyes[0].clientHeight, s=Math.max(W/v.videoWidth, H/v.videoHeight);
+  const px=i=>({x:p[i].x*v.videoWidth*s+(W-v.videoWidth*s)/2, y:p[i].y*v.videoHeight*s+(H-v.videoHeight*s)/2});
+  const dist=(a,b)=>Math.hypot(px(a).x-px(b).x, px(a).y-px(b).y);
+  const ratio = dist(4,8)/dist(0,9);   // thumb-to-index gap compared with palm size
+  pointer((px(4).x+px(8).x)/2, (px(4).y+px(8).y)/2, pinching ? ratio<0.5 : ratio<0.3);
+}
+
+function loop(time){
+  if(yaw0===null && ori){ const m=rotation(); yaw0=Math.atan2(-m[6],-m[7]); }
+  layout(); track(time); requestAnimationFrame(loop);
+}
+
+$('start').onclick = async () => {
+  const D = window.DeviceOrientationEvent;
+  const permission = D?.requestPermission ? D.requestPermission().catch(()=>'denied') : Promise.resolve('granted');
+  if(await permission==='granted') addEventListener('deviceorientation', e => { if(e.alpha!==null) ori=e; });
+  try{
+    cam = await navigator.mediaDevices.getUserMedia({audio:false,
+      video:{facingMode:'environment', width:{ideal:1280}, height:{ideal:720}}});
+  }catch(e){ $('msg').textContent='Camera error: '+e.message; return; }
+  $('menu').style.display='none'; $('view').style.display='block';
+  eyes.forEach(eye => { const v=eye.querySelector('video'); v.srcObject=cam; v.play().catch(()=>{}); });
+  navigator.wakeLock?.request('screen').catch(()=>{});
+  loadYouTube(videoId($('link').value));
+  loadHands();
+  requestAnimationFrame(loop);
+};
+$('view').onclick = () => { yaw0=null; players[0]?.unMute?.(); players[0]?.playVideo?.(); players[1]?.playVideo?.(); };
+</script>
