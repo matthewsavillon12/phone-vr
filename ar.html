@@ -31,6 +31,7 @@
 <div id="menu">
  <b>Phone AR</b>
  <input id="link" placeholder="YouTube link (optional)">
+ <label>Or a video from your phone: <input id="file" type="file" accept="video/*" style="width:100%"></label>
  <input id="city" placeholder="City for weather and map" value="Chicago">
  <input id="key" placeholder="YouTube API key (for search)" autocapitalize="off" autocorrect="off">
  <label>Zoom (lower = see more): <span id="zv">0.8</span><input id="zoom" type="range" min="0.5" max="1.6" step="0.05" value="0.8" style="width:100%"></label>
@@ -96,14 +97,33 @@ function videoId(s){
   const m = s.match(/(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([\w-]{11})/);
   return m ? m[1] : 'aqz-KE-bpKQ';          // Big Buck Bunny
 }
-function loadYouTube(id){
-  window.onYouTubeIframeAPIReady = () => eyes.forEach((eye,i) => {
-    players[i] = new YT.Player(body(eye,'video').firstChild, {videoId:id, width:'100%', height:'100%',
+function makeYT(id){
+  eyes.forEach((eye,i) => {
+    const d=document.createElement('div'); body(eye,'video').replaceChildren(d);
+    players[i] = new YT.Player(d, {videoId:id, width:'100%', height:'100%',
       playerVars:{playsinline:1, controls:0, rel:0},
       events:{onReady:e => { e.target.mute(); e.target.getIframe().style.pointerEvents='none'; },
         onError:()=>note("That video can't play here. Pick another.")}});
   });
+}
+function loadYouTube(id){
+  if(window.YT?.Player) return makeYT(id);
+  window.onYouTubeIframeAPIReady = () => makeYT(id);
   const s = document.createElement('script'); s.src='https://www.youtube.com/iframe_api'; document.head.append(s);
+}
+function playYT(id){ if(players[0]?.local || !players[0]?.loadVideoById) loadYouTube(id); else each(p=>p.loadVideoById(id)); }
+function loadLocal(file){                  // a video file from the phone, one copy per eye
+  const url=URL.createObjectURL(file);
+  players = eyes.map(eye => {
+    const v=document.createElement('video'); v.src=url; v.loop=true; v.muted=true; v.playsInline=true;
+    v.setAttribute('playsinline',''); v.style.cssText='width:100%;height:100%;object-fit:contain;background:#000;pointer-events:none';
+    body(eye,'video').replaceChildren(v);
+    return {local:true, playVideo:()=>v.play().catch(()=>{}), pauseVideo:()=>v.pause(),
+      seekTo:t=>{ v.currentTime=Math.max(0,t); }, getCurrentTime:()=>v.currentTime,
+      getPlayerState:()=>v.paused?2:1, mute:()=>{v.muted=true}, unMute:()=>{v.muted=false},
+      setVolume:()=>{}, isMuted:()=>v.muted};
+  });
+  each(p=>p.playVideo());
 }
 setInterval(()=>{                 // the second player is a follower of the first
   const [a,b]=players; if(!a?.getPlayerState || !b?.getPlayerState) return;
@@ -170,7 +190,7 @@ async function goWeb(url,push){
 function tapRow(r){
   if(!r?.href) return;
   const m=r.href.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/);
-  if(m){ open('video'); each(p=>p.loadVideoById(m[1])); return; }
+  if(m){ open('video'); playYT(m[1]); return; }
   goWeb(r.href,true);
 }
 const showMap = () => { const {lat,lon}=place;
@@ -301,12 +321,12 @@ function hit(x,y){
     if(w.name==='keys'){
       if(ly<34) return {w};
       if(ly<154){ const i=Math.floor((ly-34)/30), v=results[i];
-        return {w, id:v&&'res'+i, run:v&&(()=>{ open('video'); each(p=>p.loadVideoById(v.id)); close(w); })}; }
+        return {w, id:v&&'res'+i, run:v&&(()=>{ open('video'); playYT(v.id); close(w); })}; }
       const r=Math.min(4,Math.floor((ly-154)/34)), i=Math.floor(lx/w.w*ROWS[r].length), k=ROWS[r][i];
       return {w, id:k&&'key'+r+'_'+i, run:k&&(()=>key(k))};
     }
     if(w.name==='home' && ly<w.h-34){ const i=Math.floor(ly/34), v=homeItems[i];
-      return {w, id:v&&'home'+i, run:v&&(()=>{ open('video'); each(p=>p.loadVideoById(v.id)); close(w); })}; }
+      return {w, id:v&&'home'+i, run:v&&(()=>{ open('video'); playYT(v.id); close(w); })}; }
     if(w.name==='web' && ly<w.h-34){ const i=webScroll+Math.floor(ly/34), r=webRows[i];
       return {w, webRow:i, id:r?.href&&'web'+i, run:r?.href&&(()=>tapRow(r))}; }
     if(ly>w.h-34){ const label=w.bar[Math.floor(lx/w.w*w.bar.length)];
@@ -514,13 +534,13 @@ $('start').onclick = async () => {
   if(await permission==='granted') addEventListener('deviceorientation', e => { if(e.alpha!==null) ori=e; });
   try{
     cam = await navigator.mediaDevices.getUserMedia({audio:false,
-      video:{facingMode:'environment', width:{ideal:960}, height:{ideal:540}, frameRate:{ideal:30}}});
+      video:{facingMode:'environment', width:{ideal:1920}, height:{ideal:1080}, frameRate:{ideal:30}}});
   }catch(e){ $('msg').textContent='Camera error: '+e.message; return; }
   $('menu').style.display='none'; $('view').style.display='block';
   eyes.forEach(eye => { const v=eye.querySelector('video'); v.srcObject=cam; v.play().catch(()=>{}); });
   setZoom(zoom);
   navigator.wakeLock?.request('screen').catch(()=>{});
-  loadYouTube(videoId($('link').value));
+  const f=$('file').files[0]; if(f) loadLocal(f); else loadYouTube(videoId($('link').value));
   loadWeather($('city').value.trim()||'Chicago');
   loadHands();
   setTimeout(()=>note('Tap the phone screen once for sound'),4500); setTimeout(()=>note(''),11000);

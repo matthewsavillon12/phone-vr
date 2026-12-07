@@ -630,7 +630,7 @@ $('start').onclick=async()=>{
   const permission=D?.requestPermission ? D.requestPermission().catch(()=>'denied') : Promise.resolve('granted');
   if(await permission==='granted') addEventListener('deviceorientation',e=>{ if(e.alpha!==null) ori=e; });
   try{
-    cam=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'environment',width:{ideal:960},height:{ideal:540},frameRate:{ideal:30}}});
+    cam=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}});
   }catch(e){ $('msg').textContent='Camera error: '+e.message; return; }
   $('menu').style.display='none'; $('view').style.display='block';
   eyes.forEach(e=>{ e.vid.srcObject=cam; e.vid.style.transform='scale('+zoom+')'; e.vid.play().catch(()=>{}); });
