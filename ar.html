@@ -56,12 +56,12 @@ const wins = [
   {name:'stocks', yaw:0.8,  pitch:0,    size:0.85, ratio:0.7,  bar:['Next',...SIZE], hidden:true},
   {name:'map',    yaw:0,    pitch:0.4,  size:0.7,  ratio:0.7,  bar:SIZE, hidden:true},
   {name:'web',    yaw:0,    pitch:0.4,  size:0.9,  ratio:1.0, bar:['Back','Forward','▲','▼',...SIZE], hidden:true},
-  {name:'quick',  yaw:0,    pitch:-0.25, size:0.7, ratio:0.1, bar:['-10s','+10s','Back','Forward','✕'], hidden:true},
+  {name:'quick',  yaw:0,    pitch:-0.25, size:1.0, ratio:0.1, bar:['-10s','Play','+10s','Back','Forward','Hide','Games','✕'], hidden:true},
   {name:'home',   yaw:0,    pitch:0.05, size:0.85, fixed:204, bar:['Search','Refresh',...SIZE], hidden:true},
   {name:'keys',   yaw:0,    pitch:-0.3, size:0.95, hidden:true}
 ];
 const ORBS = [['video','Video','#c33'],['clock','Clock','#36c'],['weather','Weather','#c82'],
-  ['stocks','Stocks','#283'],['map','Map','#277'],['help','Help','#84c'],['web','Search','#b37'],['zout','Zoom −','#456'],['zin','Zoom +','#456'],['close','✕','#222']];
+  ['stocks','Stocks','#283'],['map','Map','#277'],['help','Help','#84c'],['web','Search','#b37'],['games','Games','#e80'],['zout','Zoom −','#456'],['zin','Zoom +','#456'],['close','✕','#222']];
 const win = n => wins.find(w=>w.name===n);
 const body = (eye,n) => eye.wins[wins.indexOf(win(n))].querySelector('.body');
 
@@ -233,7 +233,7 @@ async function search(){
 
 /* ---------- opening, closing, pressing ---------- */
 function open(n){                    // show a window where you are looking
-  const w=win(n); w.hidden=false;
+  const w=win(n); w.hidden=false; if(n==='video') setHideLabel('Hide');
   Object.assign(w, unproject(W()/2, n==='quick' ? H()*0.78 : H()/2));
   if(n==='quick') quickLast=performance.now();
   wins.top = w;
@@ -242,12 +242,29 @@ function open(n){                    // show a window where you are looking
   if(n==='web') drawWeb();
   if(n==='keys') drawKeys();
 }
+let gamesOn=false;
+window.shared={ get ori(){return ori}, get cam(){return cam}, get tracker(){return tracker} };
+function setHideLabel(t){
+  const q=win('quick'), i=q.bar.findIndex(l=>l==='Hide'||l==='Show'); if(i<0) return; q.bar[i]=t;
+  eyes.forEach(eye=>{ eye.wins[wins.indexOf(q)].querySelectorAll('.bar div')[i].textContent=t; });
+}
+function enterGames(){
+  if(gamesOn) return; gamesOn=true; ring=null; grab=stretch=dwell=palm=palmL=wscroll=null;
+  const f=document.createElement('iframe'); f.id='gf'; f.src='game.html?embed=1&t='+Date.now();
+  f.allow='camera; accelerometer; gyroscope; autoplay';
+  f.style.cssText='position:fixed;inset:0;width:100%;height:100dvh;border:0;z-index:20;background:#000';
+  document.body.append(f);
+}
+window.leaveGames=()=>{ document.getElementById('gf')?.remove(); gamesOn=false; yaw0=null; note('Back home'); setTimeout(()=>note(''),1500); };
 function close(w){ w.hidden=true; if(w.name==='video') each(p=>p.pauseVideo()); }
 function act(w,label){
   if(w.name==='quick') quickLast=performance.now();
   if(label==='✕') close(w);
   else if(label==='+') w.size=Math.min(1.4,w.size*1.15);
   else if(label==='−') w.size=Math.max(0.3,w.size/1.15);
+  else if(label==='Hide'){ win('video').hidden=true; setHideLabel('Show'); }
+  else if(label==='Show'){ win('video').hidden=false; wins.top=win('video'); setHideLabel('Hide'); }
+  else if(label==='Games') enterGames();
   else if(label==='Back') webNav(-1);
   else if(label==='Forward') webNav(1);
   else if(label==='▲') scrollWeb(webScroll-5);
@@ -309,7 +326,7 @@ function hit(x,y){
     for(let i=0;i<ORBS.length;i++){ const p=ring[i];
       if(Math.hypot(x-p.x,y-p.y)<32) return {id:'orb'+i, run:()=>{ const n=ORBS[i][0];
         if(n==='zin'||n==='zout') return setZoom(zoom*(n==='zin'?1.15:1/1.15));
-        ring=null; if(n==='web') return openWebMode(); if(n==='video') return openHome(); if(n!=='close') open(n); }}; }
+        ring=null; if(n==='games') return enterGames(); if(n==='web') return openWebMode(); if(n==='video') return openHome(); if(n!=='close') open(n); }}; }
     return null;
   }
   const order = [...wins].sort((a,b)=>(a===wins.top)-(b===wins.top)).reverse();
@@ -410,7 +427,7 @@ const BONES=[[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19
 const small=document.createElement('canvas');
 function track(time){
   const v = eyes[0].querySelector('video');
-  if(!tracker || time-lastHand<45 || v.readyState<2) return;
+  if(gamesOn || !tracker || time-lastHand<45 || v.readyState<2) return;
   lastHand=time;
   small.width=256; small.height=Math.round(256*v.videoHeight/v.videoWidth);
   small.getContext('2d').drawImage(v,0,0,small.width,small.height);   // detect on a small copy: much faster

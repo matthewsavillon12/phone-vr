@@ -35,6 +35,7 @@ const eyes = [...document.querySelectorAll('.eye')];
 const W = () => eyes[0].clientWidth, H = () => eyes[0].clientHeight;
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
 const wrap = a => { while(a>Math.PI) a-=2*Math.PI; while(a<-Math.PI) a+=2*Math.PI; return a; };
+const EMBED=new URLSearchParams(location.search).has('embed');
 let zoom=0.8, ori=null, yaw0=null, tracker=null, cam=null, minPalm=0.12, swap=false;
 let game='target', hands=[], skel=[], pinched={left:false,right:false}, palmR=null, palmL=null;
 let ring=false, hover=null, progress=0, lastDet=0, noteT=0, AC=null, engine=null;
@@ -400,7 +401,7 @@ function setGame(g){
 }
 function buttons(){
   if(ring){
-    const items=[['target','Targets','#c33',()=>setGame('target')],['zombie','Zombies','#283',()=>setGame('zombie')],
+    const items=[...(EMBED?[['home','Home','#2a5',()=>parent.leaveGames()]]:[]),['target','Targets','#c33',()=>setGame('target')],['zombie','Zombies','#283',()=>setGame('zombie')],
       ['sim','Sim','#e80',()=>setGame('sim')],['race','Room race','#36c',()=>setGame('race')],['center','Center','#84c',()=>{ yaw0=null; ring=false; }],['close','✕','#444',()=>{ ring=false; }]];
     const r=Math.min(W(),H())*0.34;
     return items.map(([id,label,color,run],i)=>({id,label,color,run,r:38,
@@ -466,7 +467,7 @@ function track(time){
   small.width=256; small.height=Math.round(256*v.videoHeight/v.videoWidth);
   small.getContext('2d').drawImage(v,0,0,small.width,small.height);
   const s=Math.max(W()/v.videoWidth,H()/v.videoHeight)*zoom;
-  const res=tracker.detectForVideo(small,time);
+  const res=tracker.detectForVideo(small, EMBED ? time+(performance.timeOrigin-parent.performance.timeOrigin) : time);
   const found=res.landmarks.map(p=>({
     p:p.map(q=>({x:q.x*v.videoWidth*s+(W()-v.videoWidth*s)/2, y:q.y*v.videoHeight*s+(H()-v.videoHeight*s)/2})),
     palm:Math.hypot((p[0].x-p[9].x)*v.videoWidth,(p[0].y-p[9].y)*v.videoHeight)/v.videoHeight
@@ -613,6 +614,7 @@ function draw(t){
 let last=0;
 function loop(ts){
   const dt=Math.min(0.05,(ts-last)/1000||0.016); last=ts;
+  if(EMBED && parent.shared?.ori) ori=parent.shared.ori;
   if(yaw0===null && ori){ const m=rotation(); yaw0=Math.atan2(-m[6],-m[7]); }
   if(game==='target') updTarget(dt); else if(game==='zombie') updZ(dt); else if(game==='sim') updSim(dt); else updRace(dt);
   draw(ts/1000); track(ts); requestAnimationFrame(loop);
@@ -622,21 +624,26 @@ try{ zoom=parseFloat(localStorage.getItem('gzoom'))||0.8; $('zoom').value=zoom; 
   $('swap').checked=localStorage.getItem('swap')==='1'; $('game').value=localStorage.getItem('game')||'sim'; }catch(e){}
 $('zoom').oninput=()=>{ $('zv').textContent=$('zoom').value; };
 $('range').oninput=()=>{ $('rv').textContent=$('range').value; };
-$('start').onclick=async()=>{
+async function begin(){
   audioInit();                                   // sound can only start from a real tap
   zoom=parseFloat($('zoom').value); minPalm=parseFloat($('range').value); swap=$('swap').checked;
   try{ localStorage.setItem('gzoom',zoom); localStorage.setItem('range',minPalm); localStorage.setItem('swap',swap?'1':'0'); localStorage.setItem('game',$('game').value); }catch(e){}
   const D=window.DeviceOrientationEvent;
-  const permission=D?.requestPermission ? D.requestPermission().catch(()=>'denied') : Promise.resolve('granted');
-  if(await permission==='granted') addEventListener('deviceorientation',e=>{ if(e.alpha!==null) ori=e; });
-  try{
+  const permission=(!EMBED && D?.requestPermission) ? D.requestPermission().catch(()=>'denied') : Promise.resolve('granted');
+  if(EMBED){ cam=parent.shared.cam; if(parent.shared.ori) ori=parent.shared.ori; }
+  else if(await permission==='granted') addEventListener('deviceorientation',e=>{ if(e.alpha!==null) ori=e; });
+  if(!EMBED) try{
     cam=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}});
   }catch(e){ $('msg').textContent='Camera error: '+e.message; return; }
   $('menu').style.display='none'; $('view').style.display='block';
   eyes.forEach(e=>{ e.vid.srcObject=cam; e.vid.style.transform='scale('+zoom+')'; e.vid.play().catch(()=>{}); });
   navigator.wakeLock?.request('screen').catch(()=>{});
-  setGame($('game').value); loadHands(); requestAnimationFrame(loop);
-};
+  setGame($('game').value);
+  if(EMBED && parent.shared.tracker){ tracker=parent.shared.tracker; note('Hand tracking ready'); } else loadHands();
+  requestAnimationFrame(loop);
+}
+$('start').onclick=begin;
+if(EMBED){ $('menu').style.display='none'; begin().catch(e=>{ $('menu').style.display=''; $('msg').textContent='Tap Start: '+e.message; }); }
 $('view').onclick=()=>{                          // a tap on the phone also works as a trigger
   if(AC&&AC.state==='suspended') AC.resume();
   if(ring) return;
