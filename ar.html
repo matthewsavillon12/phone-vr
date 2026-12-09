@@ -31,7 +31,8 @@
 <div id="menu">
  <b>Phone AR</b>
  <input id="link" placeholder="YouTube link (optional)">
- <label>Or videos from your phone (pick one or many): <input id="file" type="file" accept="video/*" multiple style="width:100%"></label>
+ <label>Or videos from your phone: <input id="file" type="file" accept="video/*" multiple style="width:100%"></label>
+ <div id="picked" style="font-size:13px;opacity:.8">Tip: in the picker tap <b>Select</b>, then tap several videos. You can also pick again to add more.</div>
  <label><input id="keep" type="checkbox" checked> Keep picked videos in my library</label>
  <div id="libinfo" style="font-size:13px;opacity:.8">Library: loading…</div>
  <input id="city" placeholder="City for weather and map" value="Chicago">
@@ -134,7 +135,12 @@ const lib={ db:null,
   all(){ return this.run('readonly',s=>s.getAll()); },
   put(rec){ return this.run('readwrite',s=>s.put(rec)); },
   del(key){ return this.run('readwrite',s=>s.delete(key)); } };
-let removeMode=false, libReady=null;
+let removeMode=false, libReady=null, pending=[];
+$('file').addEventListener('change',()=>{       // each pick adds to the list, so you can choose again and again
+  for(const f of $('file').files) if(!pending.some(x=>x.name===f.name&&x.size===f.size)) pending.push(f);
+  $('file').value='';
+  $('picked').textContent=pending.length+' video'+(pending.length===1?'':'s')+' chosen: '+pending.map(f=>f.name).join(', ').slice(0,90)+'. Pick again to add more, then Start.';
+});
 const ytSaved=()=>{ try{ return JSON.parse(localStorage.getItem('vrlib_yt')||'[]'); }catch(e){ return []; } };
 const ytStore=l=>{ try{ localStorage.setItem('vrlib_yt',JSON.stringify(l)); }catch(e){} };
 function libInfo(){ const el=$('libinfo'); if(el) el.textContent='Library: '+fileItems.length+' saved video'+(fileItems.length===1?'':'s'); }
@@ -677,7 +683,7 @@ $('start').onclick = async () => {
   eyes.forEach(eye => { const v=eye.querySelector('video'); v.srcObject=cam; v.play().catch(()=>{}); });
   setZoom(zoom);
   navigator.wakeLock?.request('screen').catch(()=>{});
-  const fl=[...$('file').files]; if(fl.length){ loadLocal(fl[0]); if($('keep').checked) addFiles(fl); else { await libReady; fl.forEach(f=>fileItems.push({kind:'file',name:f.name.replace(/\.[^.]+$/,''),file:f,size:f.size,thumb:null})); } } else loadYouTube(videoId($('link').value));
+  const fl=pending.slice(); if(fl.length){ loadLocal(fl[0]); if($('keep').checked) addFiles(fl); else { await libReady; fl.forEach(f=>fileItems.push({kind:'file',name:f.name.replace(/\.[^.]+$/,''),file:f,size:f.size,thumb:null})); } } else loadYouTube(videoId($('link').value));
   loadWeather($('city').value.trim()||'Chicago');
   loadHands();
   setTimeout(()=>note('Tap the phone screen once for sound'),4500); setTimeout(()=>note(''),11000);
