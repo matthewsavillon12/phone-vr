@@ -24,7 +24,7 @@
  .line,.res{height:30px;line-height:30px;padding:0 10px;white-space:nowrap;overflow:hidden;font-size:13px}
  .line{height:34px;line-height:34px;background:#fff2;font-size:15px}
  .res{border-bottom:1px solid #fff2}
- .orb{position:absolute;z-index:2;width:58px;height:58px;margin:-29px;border-radius:50%;display:grid;place-items:center;font-size:11px}
+ .orb{position:absolute;z-index:2;width:50px;height:50px;margin:-25px;border-radius:50%;display:grid;place-items:center;font-size:11px}
  .hrow{height:34px;line-height:34px;padding:0 10px;white-space:nowrap;overflow:hidden;font-size:13px;border-bottom:1px solid #fff2;box-sizing:border-box}
  #note{position:fixed;left:0;right:0;bottom:6px;z-index:5;text-align:center;font-size:12px;text-shadow:0 0 4px #000;pointer-events:none}
 </style>
@@ -67,7 +67,7 @@ const wins = [
   {name:'keys',   yaw:0,    pitch:-0.3, size:0.95, hidden:true}
 ];
 const ORBS = [['video','Video','#c33'],['clock','Clock','#36c'],['weather','Weather','#c82'],
-  ['stocks','Stocks','#283'],['map','Map','#277'],['help','Help','#84c'],['web','Search','#b37'],['games','Games','#e80'],['files','Files','#59c'],['zout','Zoom −','#456'],['zin','Zoom +','#456'],['close','✕','#222']];
+  ['stocks','Stocks','#283'],['map','Map','#277'],['help','Help','#84c'],['web','Search','#b37'],['games','Games','#e80'],['files','Files','#59c'],['theater','Theater','#a46'],['pin','Pin','#3a6'],['zout','Zoom −','#456'],['zin','Zoom +','#456'],['close','✕','#222']];
 const win = n => wins.find(w=>w.name===n);
 const body = (eye,n) => eye.wins[wins.indexOf(win(n))].querySelector('.body');
 
@@ -105,11 +105,11 @@ function videoId(s){
 }
 const ytQueue=[];
 function makeYT(id,name){
-  slots[name]=[]; slots[name].ytId=id;
+  slots[name]=[]; slots[name].ytId=id; const st=posGet('yt:'+id); if(st) note('Resumed at '+fmt(st)); slots[name].ytId=id;
   eyes.forEach((eye,i) => {
     const d=document.createElement('div'); body(eye,name).replaceChildren(d);
     slots[name][i] = new YT.Player(d, {videoId:id, width:'100%', height:'100%',
-      playerVars:{playsinline:1, controls:0, rel:0},
+      playerVars:{playsinline:1, controls:0, rel:0, start:st},
       events:{onReady:e => { e.target.mute(); e.target.getIframe().style.pointerEvents='none'; },
         onError:()=>note("That video can't play here. Pick another.")}});
   });
@@ -135,6 +135,14 @@ const lib={ db:null,
   all(){ return this.run('readonly',s=>s.getAll()); },
   put(rec){ return this.run('readwrite',s=>s.put(rec)); },
   del(key){ return this.run('readwrite',s=>s.delete(key)); } };
+const posAll=()=>{ try{ return JSON.parse(localStorage.getItem('vrpos')||'{}'); }catch(e){ return {}; } };
+const posGet=k=>posAll()[k]||0;
+function posSet(k,t){ const a=posAll(); if(t>0) a[k]=Math.floor(t); else delete a[k]; try{ localStorage.setItem('vrpos',JSON.stringify(a)); }catch(e){} }
+const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+setInterval(()=>{ for(const n in slots){ const ps=slots[n], p=ps[0]; const k=ps.ytId?'yt:'+ps.ytId:ps.fkey;
+  if(!k || typeof p?.getCurrentTime!=='function') continue;
+  try{ const t=p.getCurrentTime(), d=p.getDuration?.()||0;
+    if(t>5 && (!d || t<d-8)) posSet(k,t); else if(d && t>=d-8) posSet(k,0); }catch(e){} } },3000);
 let removeMode=false, libReady=null, pending=[];
 $('file').addEventListener('change',()=>{       // each pick adds to the list, so you can choose again and again
   for(const f of $('file').files) if(!pending.some(x=>x.name===f.name&&x.size===f.size)) pending.push(f);
@@ -218,20 +226,22 @@ function playFile(i){
 }
 function playYT(id){
   const n=pickSlot(); open(n); const ps=slots[n];
-  if(ps[0]?.loadVideoById && !ps[0].local){ ps.forEach(p=>p.loadVideoById(id)); ps.ytId=id; } else loadYouTube(id,n);
+  if(ps[0]?.loadVideoById && !ps[0].local){ const st=posGet('yt:'+id); if(st) note('Resumed at '+fmt(st)); ps.forEach(p=>p.loadVideoById({videoId:id,startSeconds:st})); ps.ytId=id; } else loadYouTube(id,n);
 }
 function loadLocal(file,name='video'){      // a video file from the phone, one copy per eye
-  const url=URL.createObjectURL(file);
+  const url=URL.createObjectURL(file), fkey=file.name+':'+file.size, st=posGet(fkey);
+  if(st) note('Resumed at '+fmt(st));
   slots[name] = eyes.map(eye => {
     const v=document.createElement('video'); v.src=url; v.loop=true; v.muted=true; v.playsInline=true;
+    if(st) v.addEventListener('loadedmetadata',()=>{ v.currentTime=st; },{once:true});
     v.setAttribute('playsinline',''); v.style.cssText='width:100%;height:100%;object-fit:contain;background:#000;pointer-events:none';
     body(eye,name).replaceChildren(v);
     return {local:true, playVideo:()=>v.play().catch(()=>{}), pauseVideo:()=>v.pause(),
       seekTo:t=>{ v.currentTime=Math.max(0,t); }, getCurrentTime:()=>v.currentTime,
       getPlayerState:()=>v.paused?2:1, mute:()=>{v.muted=true}, unMute:()=>{v.muted=false},
-      setVolume:()=>{}, isMuted:()=>v.muted};
+      setVolume:()=>{}, isMuted:()=>v.muted, getDuration:()=>v.duration};
   });
-  slots[name].file=file; slots[name].forEach(p=>p.playVideo());
+  slots[name].fkey=fkey; slots[name].file=file; slots[name].forEach(p=>p.playVideo());
 }
 setInterval(()=>{                 // the second player is a follower of the first
   for(const n in slots){ const [a,b]=slots[n]; if(!a?.getPlayerState || !b?.getPlayerState) continue;
@@ -344,10 +354,31 @@ async function search(){
 }
 
 /* ---------- opening, closing, pressing ---------- */
+let pins={}; try{ pins=JSON.parse(localStorage.getItem('vrpins')||'{}'); }catch(e){}
+function togglePins(){
+  if(Object.keys(pins).length){ pins={}; note('Unpinned. Windows open where you look.'); }
+  else{ wins.forEach(w=>{ if(!w.hidden && w.name!=='quick' && w.name!=='keys') pins[w.name]={yaw:w.yaw,pitch:w.pitch,size:w.size}; });
+    note('Pinned '+Object.keys(pins).length+' windows here'); }
+  try{ localStorage.setItem('vrpins',JSON.stringify(pins)); }catch(e){}
+  setTimeout(()=>note(''),2000);
+}
+const applyPins=()=>wins.forEach(w=>{ if(pins[w.name]) Object.assign(w,pins[w.name]); });
+let theater=null;
+function toggleTheater(){
+  const dim=v=>eyes.forEach(e=>{ e.querySelector('video').style.filter=v; });
+  if(theater){ wins.forEach(w=>Object.assign(w,theater[w.name])); theater=null; dim('none'); note('Theater off'); setTimeout(()=>note(''),1200); return; }
+  let v=win(activeV); if(v.hidden) v=wins.find(w=>w.name.startsWith('video') && !w.hidden);
+  if(!v){ note('Play a video first'); setTimeout(()=>note(''),1500); return; }
+  theater={}; wins.forEach(w=>{ theater[w.name]={hidden:w.hidden,yaw:w.yaw,pitch:w.pitch,size:w.size};
+    if(w!==v && w.name!=='quick' && w.name!=='keys') w.hidden=true; });
+  Object.assign(v, unproject(W()/2,H()/2)); v.size=1.4; v.hidden=false; wins.top=v; activeV=v.name;
+  dim('brightness(0.2)'); note('Theater: hold your left hand open for the video buttons'); setTimeout(()=>note(''),3000);
+}
 function open(n){                    // show a window where you are looking
   const w=win(n); w.hidden=false; if(n.startsWith('video')){ activeV=n; setHideLabel('Hide'); }
   Object.assign(w, unproject(W()/2, n==='quick' ? H()*0.78 : H()/2));
   if(n==='video2') w.yaw-=0.6; if(n==='video3') w.yaw+=0.6;      // extra videos sit beside the first
+  if(pins[n] && n!=='quick' && n!=='keys') Object.assign(w,pins[n]);
   if(n==='quick') quickLast=performance.now();
   wins.top = w;
   if(n==='stocks') showStock();
@@ -446,9 +477,9 @@ function openHome(){ open('home'); loadHome(); }
 function hit(x,y){
   if(ring){
     for(let i=0;i<ORBS.length;i++){ const p=ring[i];
-      if(Math.hypot(x-p.x,y-p.y)<32) return {id:'orb'+i, run:()=>{ const n=ORBS[i][0];
+      if(Math.hypot(x-p.x,y-p.y)<30) return {id:'orb'+i, run:()=>{ const n=ORBS[i][0];
         if(n==='zin'||n==='zout') return setZoom(zoom*(n==='zin'?1.15:1/1.15));
-        ring=null; if(n==='games') return enterGames(); if(n==='web') return openWebMode(); if(n==='video') return openHome(); if(n!=='close') open(n); }}; }
+        ring=null; if(n==='games') return enterGames(); if(n==='theater') return toggleTheater(); if(n==='pin') return togglePins(); if(n==='web') return openWebMode(); if(n==='video') return openHome(); if(n!=='close') open(n); }}; }
     return null;
   }
   const order = [...wins].sort((a,b)=>(a===wins.top)-(b===wins.top)).reverse();
@@ -530,7 +561,8 @@ function handle(list, time){
   return progress;
 }
 function showRing(){
-  const r=Math.min(W(),H())*0.34;
+  const r=Math.min(W(),H())*0.38;
+  const pi=ORBS.findIndex(o=>o[0]==='pin'); eyes.forEach(e=>{ e.orbs[pi].textContent=Object.keys(pins).length?'Unpin':'Pin'; });
   ring=ORBS.map((o,i)=>({x:W()/2+r*Math.cos(i/ORBS.length*2*Math.PI-Math.PI/2),
                          y:H()/2+r*Math.sin(i/ORBS.length*2*Math.PI-Math.PI/2)}));
 }
@@ -684,6 +716,7 @@ $('start').onclick = async () => {
   setZoom(zoom);
   navigator.wakeLock?.request('screen').catch(()=>{});
   const fl=pending.slice(); if(fl.length){ loadLocal(fl[0]); if($('keep').checked) addFiles(fl); else { await libReady; fl.forEach(f=>fileItems.push({kind:'file',name:f.name.replace(/\.[^.]+$/,''),file:f,size:f.size,thumb:null})); } } else loadYouTube(videoId($('link').value));
+  applyPins();
   loadWeather($('city').value.trim()||'Chicago');
   loadHands();
   setTimeout(()=>note('Tap the phone screen once for sound'),4500); setTimeout(()=>note(''),11000);
