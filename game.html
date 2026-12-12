@@ -649,4 +649,5 @@ $('view').onclick=()=>{                          // a tap on the phone also work
   if(ring) return;
   if(game==='target') fireTarget(); else if(game==='zombie') fireZ(); else yaw0=null;
 };
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>

@@ -34,6 +34,7 @@
  <label>Or videos from your phone: <input id="file" type="file" accept="video/*" multiple style="width:100%"></label>
  <div id="picked" style="font-size:13px;opacity:.8">Tip: in the picker tap <b>Select</b>, then tap several videos. You can also pick again to add more.</div>
  <label><input id="keep" type="checkbox" checked> Keep picked videos in my library</label>
+ <div id="offinfo" style="font-size:13px;opacity:.8">Offline: checking…</div>
  <div id="libinfo" style="font-size:13px;opacity:.8">Library: loading…</div>
  <input id="city" placeholder="City for weather and map" value="Chicago">
  <input id="key" placeholder="YouTube API key (for search)" autocapitalize="off" autocorrect="off">
@@ -727,4 +728,9 @@ $('view').onclick = () => {              // a real tap: iPhone only allows sound
   yaw0=null; each(p=>p.playVideo()); PL()[0]?.unMute?.(); PL()[0]?.setVolume?.(100);
   setTimeout(()=>{ note(PL()[0]?.isMuted?.() ? 'Sound is blocked' : 'Sound on'); setTimeout(()=>note(''),1500); },400);
 };
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+(async()=>{ const el=$('offinfo');
+  try{ const m=await caches.match('https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task');
+    el.textContent=m?'Offline: ready (hand tracking is saved)':'Offline: not saved yet. Open this page twice with internet.'; }
+  catch(e){ el.textContent='Offline: not available in this browser tab'; } })();
 </script>
